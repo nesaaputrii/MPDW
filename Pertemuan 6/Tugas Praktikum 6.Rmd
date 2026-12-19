@@ -1,0 +1,473 @@
+---
+title: "Tugas Praktikum 6 - Pemodelan ARIMA pada Data Bulanan Kunjungan Wisatawan Mancanegara ke Indonesia (2008–2024)"
+author: "Nesa Saidah Meilani Putri (M0401241021)"
+date: "2026-09-27"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: readable
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 4.2, fig.align = "center")
+```
+
+# Packages
+
+```{r}
+library(readxl)     
+library(forecast)   
+library(tseries)    
+library(MASS)      
+library(lmtest)     
+library(knitr)
+```
+
+# Data dan Eksplorasi
+
+Data yang digunakan adalah **jumlah kunjungan wisatawan mancanegara (wisman) ke Indonesia per bulan** dari Badan Pusat Statistik (BPS), periode Januari 2008 sampai Desember 2024.
+
+```{r}
+# file data diletakkan satu folder dengan file Rmd ini
+wisman <- read_excel("Data_Wisman_Indonesia_2008_2024.xlsx", sheet = "Data Wisman")
+wisman$Tanggal <- as.Date(wisman$Tanggal)
+y   <- wisman$Jumlah_Wisman
+tgl <- wisman$Tanggal
+
+cat("Jumlah amatan :", length(y), "\n")
+```
+
+```{r}
+cat("Missing value :", sum(is.na(y)), "\n")
+```
+
+```{r}
+cat("Rentang waktu :", format(min(tgl)), "s.d.", format(max(tgl)), "\n")
+```
+
+```{r}
+summary(y)
+```
+
+```{r}
+plot(tgl, y, type = "l", xlab = "Waktu", ylab = "Jumlah wisman (orang)",
+     main = "Plot Deret Waktu Kunjungan Wisman ke Indonesia")
+```
+
+Secara visual, data memiliki tiga fase: tren naik disertai pola musiman tahunan pada 2008–2019, penurunan tajam pada 2020–2021 akibat pandemi COVID-19, kemudian pemulihan mulai 2022.
+
+# Pembagian Data Latih dan Data Uji
+
+Pembagian data dibuat mengikuti pola data. Data latih mencakup Januari 2008 – Desember 2022 sehingga model mempelajari seluruh fase, termasuk guncangan pandemi dan awal pemulihan. Data uji mencakup Januari 2023 – Desember 2024 (24 bulan, dua tahun penuh) untuk menilai kemampuan model meramalkan masa pemulihan.
+
+```{r}
+n       <- length(y)
+n.train <- 180
+
+train.y <- y[1:n.train]
+test.y  <- y[(n.train + 1):n]
+
+c(n.latih = length(train.y), n.uji = length(test.y),
+  prop.latih = round(length(train.y) / n, 3))
+```
+
+```{r}
+plot(tgl, y, type = "l", col = "black", xlab = "Waktu", ylab = "Jumlah wisman (orang)",
+     main = "Plot Data Wisman: Data Latih dan Data Uji")
+lines(tgl[(n.train + 1):n], test.y, col = "red")
+abline(v = tgl[n.train], lty = 2)
+legend("topleft", legend = c("Data latih", "Data uji"),
+       col = c("black", "red"), lty = 1, bty = "n")
+```
+
+# Uji Stasioneritas Data Latih
+
+## Plot Deret Waktu, ACF, dan Uji ADF (Rataan)
+
+```{r}
+plot(tgl[1:n.train], train.y, type = "l", xlab = "Waktu", ylab = "Jumlah wisman (orang)",
+     main = "Plot Data Latih")
+```
+
+```{r}
+acf(train.y, lag.max = 36, main = "ACF Data Latih")
+```
+
+```{r}
+adf.level <- tseries::adf.test(train.y)
+adf.level
+```
+
+Plot data latih memperlihatkan tren naik lalu turun tajam, sehingga rataan tidak konstan. Plot ACF meluruh perlahan (*tails off slowly*) yang menjadi ciri data tidak stasioner dalam rataan. Uji ADF memberikan *p-value* `r round(adf.level$p.value, 4)` yang lebih besar dari 0,05, sehingga H0 (data tidak stasioner) tidak ditolak. **Data latih tidak stasioner dalam rataan**, sehingga perlu dilakukan *differencing*.
+
+## Box-Cox (Ragam)
+
+```{r}
+waktu <- seq_along(train.y)
+bc <- MASS::boxcox(train.y ~ waktu, lambda = seq(-2, 2, by = 0.01))
+```
+
+```{r}
+lambda.opt <- bc$x[which.max(bc$y)]
+ci.lambda  <- bc$x[bc$y > max(bc$y) - 0.5 * qchisq(0.95, df = 1)]
+c(lambda_optimum = lambda.opt, batas_bawah = min(ci.lambda), batas_atas = max(ci.lambda))
+```
+
+Nilai $\lambda$ optimum adalah `r round(lambda.opt, 2)` dengan selang kepercayaan 95% sebesar [`r round(min(ci.lambda), 2)`; `r round(max(ci.lambda), 2)`]. Selang tersebut **`r ifelse(min(ci.lambda) <= 1 & max(ci.lambda) >= 1, "mengandung", "tidak mengandung")` angka 1**, sehingga data latih dinilai sudah stasioner dalam ragam dan **tidak diperlukan transformasi**.
+
+# Penanganan Ketidakstasioneran
+
+## Transformasi (Ragam)
+
+Karena selang kepercayaan Box-Cox mengandung angka 1, tidak ada transformasi yang dilakukan. Data yang digunakan tetap data asli (`train.y`).
+
+## Differencing (Rataan)
+
+```{r}
+train.diff <- diff(train.y)
+
+plot(train.diff, type = "l", xlab = "Waktu", ylab = expression(Delta * Y[t]),
+     main = "Plot Differencing Pertama Data Latih")
+abline(h = mean(train.diff), col = "red", lty = 2)
+```
+
+```{r}
+acf(train.diff, lag.max = 36, main = "ACF Data Differencing")
+```
+
+```{r}
+adf.diff <- tseries::adf.test(train.diff)
+adf.diff
+```
+
+Setelah *differencing* pertama, data berfluktuasi di sekitar nilai tengah yang konstan dan ACF tidak lagi meluruh lambat. Uji ADF menghasilkan *p-value* `r format.pval(adf.diff$p.value, digits = 3)` (lebih kecil dari 0,05) sehingga H0 ditolak. **Data hasil *differencing* pertama sudah stasioner dalam rataan**, dengan demikian $d = 1$.
+
+# Identifikasi Model Tentatif
+
+## Plot ACF dan PACF
+
+```{r}
+par(mfrow = c(1, 2))
+acf(train.diff,  lag.max = 36, main = "ACF Data Differencing")
+pacf(train.diff, lag.max = 36, main = "PACF Data Differencing")
+par(mfrow = c(1, 1))
+```
+
+```{r}
+batas    <- 1.96 / sqrt(length(train.diff))
+acf.val  <- acf(train.diff,  plot = FALSE, lag.max = 36)$acf[-1]
+pacf.val <- pacf(train.diff, plot = FALSE, lag.max = 36)$acf
+lag.acf  <- which(abs(acf.val)  > batas)
+lag.pacf <- which(abs(pacf.val) > batas)
+list(batas = round(batas, 4), lag_acf_signifikan = lag.acf, lag_pacf_signifikan = lag.pacf)
+```
+
+Batas signifikansi adalah $\pm$ `r round(batas, 3)`. Lag yang signifikan pada ACF adalah `r paste(lag.acf, collapse = ", ")`, sedangkan pada PACF adalah `r paste(lag.pacf, collapse = ", ")`. Tidak ada lag non-musiman (lag 1–11) yang signifikan, sehingga setelah *differencing* bagian non-musiman data menyerupai *white noise* dan mengarah ke $\text{ARIMA}(0,1,0)$. Lag signifikan yang muncul adalah kelipatan 12 (lag 12, 24/25, 36), yang menunjukkan **pola musiman tahunan**. Hal ini dicatat dan dibahas kembali pada analisis sisaan.
+
+## EACF
+
+```{r}
+TSA::eacf(train.diff, ar.max = 7, ma.max = 13)
+```
+
+Pada EACF, baris AR(0) hampir seluruhnya bernilai `o` pada kolom MA 0–10 sehingga titik puncak segitiga berada di (0,0), yang mengarah ke $\text{ARIMA}(0,1,0)$. Simbol `x` yang muncul pada kolom MA 11 (setara autokorelasi lag 12) di hampir semua baris kembali menunjukkan adanya pola musiman.
+
+Berdasarkan ACF, PACF, dan EACF, model tentatif utama adalah $\text{ARIMA}(0,1,0)$. Untuk memeriksa apakah ada struktur dependensi lemah yang tidak terlihat pada plot, model tetangga satu sampai dua orde juga diduga dan dibandingkan: $\text{ARIMA}(1,1,0)$, $\text{ARIMA}(0,1,1)$, $\text{ARIMA}(1,1,1)$, $\text{ARIMA}(2,1,0)$, dan $\text{ARIMA}(0,1,2)$.
+
+# Pendugaan Parameter Model Tentatif
+
+Setiap model diduga pada data hasil *differencing* dengan dan tanpa intersep, kemudian dilihat signifikansi parameter (uji Wald) serta nilai AIC dan BIC.
+
+```{r}
+kandidat <- list("ARIMA(0,1,0)" = c(0, 0), "ARIMA(1,1,0)" = c(1, 0),
+                 "ARIMA(0,1,1)" = c(0, 1), "ARIMA(1,1,1)" = c(1, 1),
+                 "ARIMA(2,1,0)" = c(2, 0), "ARIMA(0,1,2)" = c(0, 2))
+
+fit.arma <- function(pq, mean) {
+  Arima(train.diff, order = c(pq[1], 0, pq[2]), include.mean = mean, method = "ML")
+}
+
+ringkas <- function(nama, pq) {
+  m1 <- fit.arma(pq, TRUE)    # dengan intersep
+  m0 <- fit.arma(pq, FALSE)   # tanpa intersep
+  p1 <- lmtest::coeftest(m1)
+  p0 <- if (sum(pq) > 0) lmtest::coeftest(m0) else NULL
+  data.frame(
+    "Model"                 = nama,
+    "AIC (dengan intersep)" = round(m1$aic, 2),
+    "p-value intersep"      = round(p1["intercept", 4], 3),
+    "AIC (tanpa intersep)"  = round(m0$aic, 2),
+    "BIC (tanpa intersep)"  = round(m0$bic, 2),
+    "p-value parameter (tanpa intersep)" = if (!is.null(p0))
+      paste(sprintf("%s = %.3f", rownames(p0), p0[, 4]), collapse = "; ") else "-",
+    check.names = FALSE
+  )
+}
+
+tabel.model <- do.call(rbind, Map(ringkas, names(kandidat), kandidat))
+rownames(tabel.model) <- NULL
+kable(tabel.model, caption = "Ringkasan pendugaan parameter model tentatif (p-value parameter: model tanpa intersep)")
+```
+
+```{r}
+m.sem <- fit.arma(c(1, 1), FALSE)   # ARIMA(1,1,1)
+m.rw  <- fit.arma(c(0, 0), FALSE)   # ARIMA(0,1,0)
+
+aic <- setNames(tabel.model[["AIC (tanpa intersep)"]], tabel.model$Model)
+
+# uji rasio kemungkinan ARIMA(0,1,0) vs ARIMA(1,1,1)
+lrt   <- as.numeric(2 * (logLik(m.sem) - logLik(m.rw)))
+p.lrt <- pchisq(lrt, df = 2, lower.tail = FALSE)
+c(LR = round(lrt, 2), df = 2, p.value = round(p.lrt, 3))
+```
+
+Pembahasan:
+
+1. **Intersep.** *p-value* intersep pada seluruh model lebih besar dari 0,05, sehingga intersep (*drift*) tidak signifikan dan model dipilih **tanpa intersep**.
+2. **Signifikansi parameter.** Di antara model tentatif, hanya $\text{ARIMA}(1,1,1)$ yang seluruh parameternya signifikan pada taraf 5% (parameter AR(1) dan MA(1)). Parameter pada $\text{ARIMA}(1,1,0)$, $\text{ARIMA}(0,1,1)$, $\text{ARIMA}(2,1,0)$, dan $\text{ARIMA}(0,1,2)$ tidak signifikan.
+3. **AIC.** $\text{ARIMA}(0,1,0)$ memiliki AIC terkecil (`r aic["ARIMA(0,1,0)"]`), tetapi selisihnya dengan $\text{ARIMA}(1,1,1)$ (`r aic["ARIMA(1,1,1)"]`) hanya `r round(aic["ARIMA(1,1,1)"] - aic["ARIMA(0,1,0)"], 2)` poin. Uji rasio kemungkinan antara keduanya juga tidak signifikan (*p-value* = `r round(p.lrt, 3)`).
+
+Hasil identifikasi (ACF, PACF, EACF) dan kriteria AIC/BIC sama-sama mengarah ke $\text{ARIMA}(0,1,0)$ (*random walk*), sedangkan satu-satunya model dengan seluruh parameter signifikan adalah $\text{ARIMA}(1,1,1)$. Mengikuti kriteria signifikansi parameter, **model sementara yang dipilih adalah $\text{ARIMA}(1,1,1)$**.
+
+Catatan penting: koefisien AR dan MA hampir sama besar dengan tanda berlawanan sehingga efeknya saling meredam (akar AR dan MA hampir saling meniadakan). Keunggulan $\text{ARIMA}(1,1,1)$ atas $\text{ARIMA}(0,1,0)$ pada data latih sangat tipis (AIC dan uji rasio kemungkinan tidak mendukungnya), sehingga $\text{ARIMA}(0,1,0)$ tetap dipakai sebagai model pembanding (*random walk*) pada bagian peramalan.
+
+```{r}
+summary(m.sem)
+```
+
+```{r}
+lmtest::coeftest(m.sem)
+```
+
+Persamaan model $\text{ARIMA}(1,1,1)$ tanpa intersep:
+
+$$
+(1-\hat\phi_1 B)(1-B)Y_t = (1+\hat\theta_1 B)\varepsilon_t,
+\qquad \hat\phi_1 = `r round(coef(m.sem)["ar1"], 4)`,\ \hat\theta_1 = `r round(coef(m.sem)["ma1"], 4)`
+$$
+
+# Analisis Sisaan
+
+## Eksplorasi Sisaan
+
+```{r, fig.height = 6}
+sisaan <- residuals(m.sem)
+
+par(mfrow = c(2, 2), mar = c(5, 4, 3, 1))
+qqnorm(sisaan, main = "Normal Q-Q Plot"); qqline(sisaan, col = "blue", lwd = 2)
+plot(sisaan, type = "p", main = "Sisaan vs Waktu", xlab = "Waktu", ylab = "Sisaan")
+abline(h = 0, col = "red")
+acf(sisaan,  lag.max = 36, main = "ACF Sisaan")
+pacf(sisaan, lag.max = 36, main = "PACF Sisaan")
+par(mfrow = c(1, 1))
+```
+
+## Uji Formal
+
+```{r}
+k <- 2  # banyak parameter ARMA pada model sementara
+
+uji.norm  <- shapiro.test(sisaan)
+uji.jb    <- tseries::jarque.bera.test(as.numeric(sisaan))
+uji.lb10  <- Box.test(sisaan, lag = 10, type = "Ljung-Box", fitdf = k)
+uji.lb20  <- Box.test(sisaan, lag = 20, type = "Ljung-Box", fitdf = k)
+uji.var   <- Box.test(sisaan^2, lag = 10, type = "Ljung-Box")
+uji.mean  <- t.test(sisaan, mu = 0)
+
+tabel.sisaan <- data.frame(
+  Asumsi = c("Normalitas", "Normalitas", "Kebebasan sisaan", "Kebebasan sisaan",
+             "Kehomogenan ragam", "Nilai tengah nol"),
+  Uji    = c("Shapiro-Wilk", "Jarque-Bera", "Ljung-Box (lag 10)", "Ljung-Box (lag 20)",
+             "Ljung-Box sisaan kuadrat (lag 10)", "Uji-t satu sampel"),
+  "p-value" = c(uji.norm$p.value, uji.jb$p.value, uji.lb10$p.value, uji.lb20$p.value,
+                uji.var$p.value, uji.mean$p.value),
+  check.names = FALSE
+)
+tabel.sisaan$Keputusan <- ifelse(tabel.sisaan[["p-value"]] < 0.05, "Tolak H0", "Gagal tolak H0")
+tabel.sisaan[["p-value"]] <- format.pval(tabel.sisaan[["p-value"]], digits = 3, eps = 1e-10)
+kable(tabel.sisaan)
+```
+
+```{r}
+acf.sis   <- acf(sisaan, plot = FALSE, lag.max = 36)$acf[-1]
+lag.sig.s <- which(abs(acf.sis) > 1.96 / sqrt(length(sisaan)))
+lag.sig.s
+```
+
+Hasil analisis sisaan:
+
+- **Nilai tengah sisaan** sama dengan nol (uji-t, *p-value* = `r round(uji.mean$p.value, 3)`): asumsi terpenuhi.
+- **Kebebasan sisaan (autokorelasi).** Pada Ljung-Box lag 10 sisaan tidak berautokorelasi (*p-value* = `r round(uji.lb10$p.value, 3)`). Namun pada lag 20 H0 ditolak (*p-value* = `r format.pval(uji.lb20$p.value, digits = 3)`). Penyebabnya terlihat pada ACF sisaan: lag signifikan berada di `r paste(lag.sig.s, collapse = ", ")`, dengan autokorelasi terbesar di **lag 12** (`r round(acf.sis[12], 3)`). Ini sisa **pola musiman tahunan** yang belum ditangkap model ARIMA nonmusiman.
+- **Normalitas** tidak terpenuhi (Shapiro-Wilk dan Jarque-Bera menolak H0). Q-Q plot menunjukkan ekor yang berat, yang terutama berasal dari sisaan yang sangat besar pada Februari–April 2020 (anjloknya kunjungan di awal pandemi) dan Desember 2022 (lonjakan pemulihan).
+- **Kehomogenan ragam** tidak terpenuhi (Ljung-Box pada sisaan kuadrat menolak H0). Ragam sisaan jauh lebih besar pada periode pandemi dibanding periode lainnya.
+
+Dengan demikian asumsi nilai tengah nol terpenuhi, sedangkan kebebasan sisaan hanya terpenuhi pada lag-lag pendek, dan normalitas serta kehomogenan ragam belum terpenuhi. Pelanggaran ini berkaitan dengan musiman dan guncangan pandemi (pencilan/*structural break*), bukan dengan orde AR/MA yang kurang. Perbaikan terkait musiman dicoba pada bagian *Pengembangan* di akhir laporan.
+
+# Overfitting
+
+Model sementara diperbesar satu orde pada komponen AR dan MA, yaitu $\text{ARIMA}(2,1,1)$ dan $\text{ARIMA}(1,1,2)$.
+
+```{r}
+m.of1 <- fit.arma(c(2, 1), FALSE)   # ARIMA(2,1,1)
+m.of2 <- fit.arma(c(1, 2), FALSE)   # ARIMA(1,1,2)
+
+lmtest::coeftest(m.of1)
+```
+
+```{r}
+lmtest::coeftest(m.of2)
+```
+
+```{r}
+tabel.of <- data.frame(
+  Model = c("ARIMA(1,1,1) (sementara)", "ARIMA(2,1,1)", "ARIMA(1,1,2)"),
+  AIC   = round(c(m.sem$aic, m.of1$aic, m.of2$aic), 2),
+  BIC   = round(c(m.sem$bic, m.of1$bic, m.of2$bic), 2)
+)
+tabel.of[["Selisih AIC"]] <- round(tabel.of$AIC - round(m.sem$aic, 2), 2)
+kable(tabel.of)
+```
+
+```{r}
+p.of1 <- lmtest::coeftest(m.of1)[, 4]
+p.of2 <- lmtest::coeftest(m.of2)[, 4]
+```
+
+Pada $\text{ARIMA}(2,1,1)$ parameter tambahan AR(2) tidak signifikan (*p-value* = `r round(p.of1["ar2"], 3)`) dan pada $\text{ARIMA}(1,1,2)$ parameter tambahan MA(2) juga tidak signifikan (*p-value* = `r round(p.of2["ma2"], 3)`). Nilai AIC dan BIC kedua model overfitting juga lebih besar daripada model sementara. Penambahan parameter tidak memberikan perbaikan, sehingga **$\text{ARIMA}(1,1,1)$ dipertahankan sebagai model terbaik**.
+
+# Model Terpilih dan Peramalan
+
+## Model Terpilih: ARIMA(1,1,1)
+
+```{r}
+m.final <- Arima(train.y, order = c(1, 1, 1), include.drift = FALSE, method = "ML")
+lmtest::coeftest(m.final)
+```
+
+Dugaan parameter dan AIC (`r round(m.final$aic, 2)`) pada skala data asli sama dengan hasil pada data *differencing* (`r round(m.sem$aic, 2)`).
+
+## Peramalan
+
+Peramalan dilakukan sebanyak panjang data uji (24 bulan). Karena tidak dilakukan transformasi, hasil ramalan sudah berada pada skala data asli.
+
+```{r}
+h       <- length(test.y)
+ramalan <- forecast::forecast(m.final, h = h, level = 95)
+y.ramalan <- as.numeric(ramalan$mean)
+
+perbandingan <- data.frame(Tanggal = tgl[(n.train + 1):n], Aktual = test.y,
+                           Ramalan = round(y.ramalan),
+                           BB95 = round(as.numeric(ramalan$lower)),
+                           BA95 = round(as.numeric(ramalan$upper)))
+head(perbandingan, 12)
+```
+
+```{r}
+# pembanding: random walk tanpa drift (nilai terakhir data latih diulang)
+y.naive <- rep(tail(train.y, 1), h)
+
+hitung <- function(aktual, hasil) {
+  c(ME   = mean(aktual - hasil),
+    RMSE = sqrt(mean((aktual - hasil)^2)),
+    MAE  = mean(abs(aktual - hasil)),
+    MAPE = mean(abs((aktual - hasil) / aktual)) * 100)
+}
+tabel.akurasi <- rbind("ARIMA(1,1,1)"      = hitung(test.y, y.ramalan),
+                       "Random walk (naif)" = hitung(test.y, y.naive))
+kable(round(tabel.akurasi, 2), caption = "Akurasi peramalan pada data uji (satuan: orang; ME = aktual - ramalan)")
+```
+
+```{r}
+# uji Diebold-Mariano (galat kuadrat), dua arah
+e.arima <- test.y - y.ramalan
+e.rw    <- test.y - y.naive
+dm      <- forecast::dm.test(e.arima, e.rw, alternative = "two.sided", h = 1, power = 2)
+dm
+```
+
+```{r}
+sel.rmse <- 100 * (tabel.akurasi[2, "RMSE"] - tabel.akurasi[1, "RMSE"]) / tabel.akurasi[2, "RMSE"]
+```
+
+```{r}
+plot(tgl, y, type = "l", col = "black", xlab = "Waktu", ylab = "Jumlah wisman (orang)",
+     main = "Aktual dan Ramalan ARIMA(1,1,1)")
+lines(tgl[(n.train + 1):n], y.ramalan, col = "blue", lty = 2, lwd = 2)
+abline(v = tgl[n.train], lty = 3)
+legend("topleft", legend = c("Data aktual", "Ramalan"),
+       col = c("black", "blue"), lty = c(1, 2), lwd = c(1, 2), bty = "n")
+```
+
+```{r}
+x.uji <- tgl[(n.train + 1):n]
+plot(x.uji, test.y, type = "l", col = "black",
+     ylim = range(test.y, y.ramalan, ramalan$lower, ramalan$upper),
+     xlab = "Waktu", ylab = "Jumlah wisman (orang)", main = "Data Uji vs Ramalan (selang prediksi 95%)")
+polygon(c(x.uji, rev(x.uji)), c(ramalan$lower, rev(ramalan$upper)),
+        col = rgb(0, 0, 1, 0.12), border = NA)
+lines(x.uji, y.ramalan, col = "blue", lty = 2, lwd = 2)
+legend("topleft", legend = c("Aktual", "Ramalan", "Selang prediksi 95%"),
+       col = c("black", "blue", rgb(0, 0, 1, 0.3)), lty = c(1, 2, NA), lwd = c(1, 2, NA),
+       pch = c(NA, NA, 15), bty = "n")
+```
+
+Hasil peramalan ARIMA(1,1,1) pada data uji menghasilkan RMSE `r format(round(tabel.akurasi[1, "RMSE"]), big.mark = ".", decimal.mark = ",")` dan MAPE `r round(tabel.akurasi[1, "MAPE"], 2)`%, lebih baik daripada *random walk* (RMSE `r format(round(tabel.akurasi[2, "RMSE"]), big.mark = ".", decimal.mark = ",")`, MAPE `r round(tabel.akurasi[2, "MAPE"], 2)`%). Penurunan RMSE sebesar `r round(sel.rmse, 1)`% dan uji Diebold-Mariano menunjukkan perbedaan akurasi yang signifikan (*p-value* = `r round(dm$p.value, 4)`).
+
+Namun ramalan bergerak mendatar pada kisaran satu juta kunjungan, sehingga tidak menangkap pola musiman bulanan (puncak sekitar Juni–Agustus dan Desember) maupun tren pemulihan yang terus naik pada data uji. Ini sesuai dengan temuan pada analisis sisaan bahwa pola musiman belum dimodelkan. Sebanyak `r sum(test.y >= ramalan$lower & test.y <= ramalan$upper)` dari `r h` nilai aktual berada di dalam selang prediksi 95%, tetapi selang tersebut sangat lebar karena ragam sisaan dibesarkan oleh periode pandemi.
+
+Perlu diingat bahwa keunggulan atas *random walk* ini berasal dari satu periode data uji dan model $\text{ARIMA}(1,1,1)$ sendiri hanya unggul tipis pada data latih, sehingga hasilnya perlu ditafsirkan dengan hati-hati.
+
+# Pengembangan: Model dengan Komponen Musiman (SARIMA)
+
+Bagian ini bersifat tambahan. Analisis sisaan memperlihatkan autokorelasi sisa pada lag 12, sehingga dicoba model ARIMA musiman dengan periode 12 bulan, yaitu $\text{SARIMA}(p,1,q)(P,1,Q)_{12}$. Karena orde *differencing* berbeda, nilai AIC antara model ARIMA nonmusiman dan SARIMA **tidak dapat dibandingkan langsung**. Perbandingan dilakukan lewat analisis sisaan dan akurasi pada data uji.
+
+```{r}
+train.ts <- ts(train.y, start = c(2008, 1), frequency = 12)
+
+m.sar <- Arima(train.ts, order = c(1, 1, 0),
+               seasonal = list(order = c(0, 1, 1), period = 12), method = "ML")
+lmtest::coeftest(m.sar)
+```
+
+```{r}
+lb.sar <- Box.test(residuals(m.sar), lag = 20, type = "Ljung-Box", fitdf = length(coef(m.sar)))
+lb.sar
+```
+
+```{r}
+acf(residuals(m.sar), lag.max = 36, main = "ACF Sisaan SARIMA(1,1,0)(0,1,1)[12]")
+```
+
+```{r}
+ramalan.sar <- forecast::forecast(m.sar, h = h)
+y.sar <- as.numeric(ramalan.sar$mean)
+
+tabel.banding <- rbind("ARIMA(1,1,1)"                = hitung(test.y, y.ramalan),
+                       "SARIMA(1,1,0)(0,1,1)[12]"    = hitung(test.y, y.sar),
+                       "Random walk (naif)"          = hitung(test.y, y.naive))
+kable(round(tabel.banding, 2), caption = "Perbandingan akurasi pada data uji")
+```
+
+```{r}
+plot(x.uji, test.y, type = "l", col = "black", lwd = 2,
+     ylim = range(test.y, y.ramalan, y.sar),
+     xlab = "Waktu", ylab = "Jumlah wisman (orang)", main = "Data Uji vs Ramalan ARIMA dan SARIMA")
+lines(x.uji, y.ramalan, col = "blue", lty = 2, lwd = 2)
+lines(x.uji, y.sar, col = "darkgreen", lty = 4, lwd = 2)
+legend("topleft", legend = c("Aktual", "ARIMA(1,1,1)", "SARIMA(1,1,0)(0,1,1)[12]"),
+       col = c("black", "blue", "darkgreen"), lty = c(1, 2, 4), lwd = 2, bty = "n")
+```
+
+Seluruh parameter $\text{SARIMA}(1,1,0)(0,1,1)_{12}$ signifikan, dan sisaannya tidak lagi berautokorelasi pada Ljung-Box lag 20 (*p-value* = `r round(lb.sar$p.value, 3)`), berbeda dengan ARIMA nonmusiman. Dari sisi peramalan, ramalan SARIMA mengikuti naik-turun musiman, tetapi RMSE-nya (`r format(round(tabel.banding[2, "RMSE"]), big.mark = ".", decimal.mark = ",")`) belum lebih kecil daripada ARIMA(1,1,1) (`r format(round(tabel.banding[1, "RMSE"]), big.mark = ".", decimal.mark = ",")`). Kemungkinan penyebabnya adalah data latih memuat guncangan pandemi 2020–2022 sehingga pola musiman yang diestimasi terganggu, sedangkan data uji berada pada fase pemulihan dengan tren naik.
+
+# Kesimpulan
+
+1. Data latih (Januari 2008 – Desember 2022, 180 amatan) **tidak stasioner dalam rataan** (ADF *p-value* `r round(adf.level$p.value, 3)`) tetapi **sudah stasioner dalam ragam** (selang kepercayaan Box-Cox mengandung 1), sehingga dilakukan *differencing* satu kali tanpa transformasi.
+2. ACF, PACF, dan EACF setelah *differencing* tidak menunjukkan lag non-musiman yang signifikan (hanya lag kelipatan 12), sehingga mengarah ke $\text{ARIMA}(0,1,0)$. Dari enam model yang diduga, $\text{ARIMA}(1,1,1)$ tanpa intersep merupakan satu-satunya model dengan seluruh parameter signifikan sehingga dipilih berdasarkan kriteria signifikansi, meski AIC-nya hanya berselisih tipis dengan $\text{ARIMA}(0,1,0)$ dan koefisien AR serta MA-nya saling meredam.
+3. Analisis sisaan menunjukkan nilai tengah sisaan nol, tetapi masih terdapat autokorelasi musiman pada lag 12 serta pelanggaran normalitas dan kehomogenan ragam yang dipengaruhi oleh pandemi COVID-19.
+4. Uji *overfitting* dengan $\text{ARIMA}(2,1,1)$ dan $\text{ARIMA}(1,1,2)$ tidak memperbaiki model, sehingga $\text{ARIMA}(1,1,1)$ dipertahankan.
+5. Pada data uji, $\text{ARIMA}(1,1,1)$ lebih akurat daripada *random walk* (RMSE turun `r round(sel.rmse, 1)`%), tetapi ramalannya mendatar dan tidak menangkap pola musiman. Model SARIMA memperbaiki sisaan, namun belum memperbaiki akurasi pada data uji.
