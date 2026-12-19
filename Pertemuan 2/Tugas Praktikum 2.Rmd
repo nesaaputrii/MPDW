@@ -1,0 +1,769 @@
+---
+title: "Tugas Praktikum 2 - Pengenalan Data dan Pemulusan MA, Eksponensial, dan Winter"
+author: "Nesa Saidah Meilani Putri - M0401241021"
+output:
+  html_document:
+    theme: yeti
+    toc: true
+    toc_float: true
+  word_document: default
+  pdf_document: default
+---
+
+```{=html}
+<style>
+h1, h2, h3, h4, h5, h6 {
+  font-weight: bold !important;
+}
+</style>
+```
+
+# 1. Persiapan Data
+
+## 1.1 Import Data
+
+```{r}
+library(readxl)
+
+# Import data
+data <- read_excel("Data_CO2_Mauna_Loa_NOAA.xlsx")
+
+# Melihat beberapa data awal
+head(data)
+
+# Melihat beberapa data akhir
+tail(data)
+
+# Melihat struktur data
+str(data)
+```
+
+## 1.2 Pengecekan Data
+
+```{r}
+# Melihat ukuran data
+dim(data)
+
+# Melihat nama variabel
+names(data)
+
+# Mengecek jumlah nilai kosong setiap variabel
+colSums(is.na(data))
+
+# Ringkasan data
+summary(data)
+```
+
+```{r}
+# Mengecek kelas masing-masing variabel
+class(data$Tanggal)
+class(data$CO2)
+```
+
+## 1.3 Convert Data menjadi Data Deret Waktu
+
+**Catatan:**  
+Data awal terdiri dari 624 observasi, tetapi terdapat 12 *missing value* pada CO2. *Missing value* tidak dapat langsung dihapus kemudian diambil 500 observasi pertama, terdapat kemungkinan jarak waktu menjadi tidak berurutan karena ada bulan yang hilang.
+
+Maka, digunakan 500 observasi yang berurutan dan lengkap, yaitu 
+data baris ke-25 sampai ke-524. Data tersebut mencakup periode Januari 1976 sampai Agustus 2017 dan tidak memiliki nilai CO2 yang hilang.
+
+```{r}
+# Mengambil 500 observasi bulanan yang lengkap
+data500 <- data[25:524, ]
+
+# Melihat data hasil seleksi
+head(data500)
+
+# Melihat data terakhir dari 500 observasi
+tail(data500)
+
+# Mengecek jumlah observasi
+nrow(data500)
+
+# mengecek missing value
+colSums(is.na(data500))
+```
+
+Kemudian ubah data CO₂ menjadi objek deret waktu bulanan dengan  periode awal dimulai pada Januari 1976:
+
+```{r}
+# Membuat objek time series
+co2.ts <- ts(
+  data500$CO2,
+  start = c(1976, 1),
+  frequency = 12
+)
+
+# Melihat objek time series
+co2.ts
+```
+
+```{r}
+# Periode awal
+start(co2.ts)
+
+# Periode akhir
+end(co2.ts)
+
+# Jumlah Frekuensi
+frequency(co2.ts)
+
+# Jumlah observasi
+length(co2.ts)
+```
+
+---
+
+# 2.  Eksplorasi Data
+
+```{r}
+# Eksplorasi data deret waktu
+plot(co2.ts,
+     main = "Plot Data CO2 Mauna Loa",
+     xlab = "Periode Waktu",
+     ylab = "Konsentrasi CO2",
+     col = "black")
+
+points(co2.ts)
+```
+
+**Interpretasi:**
+
+Berdasarkan plot data CO₂ Mauna Loa, terlihat bahwa konsentrasi CO₂ memiliki tren meningkat dari waktu ke waktu. Nilai CO₂ pada awal periode berada di sekitar 330 ppm, kemudian meningkat secara bertahap hingga mencapai lebih dari 400 ppm pada akhir periode pengamatan.
+
+Selain itu, terlihat adanya **pola naik-turun yang berulang secara teratur** di sepanjang periode pengamatan. Pola tersebut menunjukkan adanya pola musiman, yaitu konsentrasi CO₂ mengalami kenaikan dan penurunan yang berulang setiap beberapa periode. Fluktuasi musiman ini tetap terlihat meskipun tren CO₂ secara keseluruhan terus meningkat.
+
+---
+
+# 3. Pembagian Data Training dan Testing
+
+Pembagian data dilakukan dengan:
+
+- Data training = $80\% \times 500 = 400$ observasi
+- Data testing = $20\% \times 500 = 100$ observasi
+
+Data training dimulai Januari 1976 dan berakhir April 2009, sedangkan data testing dimulai Mei 2009 dan berakhir Agustus 2017.
+
+```{r}
+# jumlah observasi
+n <- nrow(data500)
+
+# menentukan jumlah data training (80%)
+n_train <- floor(0.8 * n)
+
+# membagi data menjadi training dan testing
+training <- data500[1:n_train, ]
+testing <- data500[(n_train + 1):n, ]
+
+# mengubah variabel CO2 menjadi time series
+train.ts <- ts(
+  training$CO2,
+  start = c(1976, 1),
+  frequency = 12
+)
+
+test.ts <- ts(
+  testing$CO2,
+  start = c(2009, 5),
+  frequency = 12
+)
+
+# melihat jumlah observasi
+nrow(training)
+nrow(testing)
+
+# melihat data training
+head(training)
+tail(training)
+
+# melihat data testing
+head(testing)
+tail(testing)
+```
+
+```{r}
+# pengecekan data training dan testing
+colSums(is.na(training))
+colSums(is.na(testing))
+
+length(train.ts)
+length(test.ts)
+
+start(train.ts)
+end(train.ts)
+
+start(test.ts)
+end(test.ts)
+```
+
+## Plot Data Training
+
+```{r}
+# plot data training
+plot(train.ts,
+     main = "Data Training CO2 Mauna Loa",
+     xlab = "Periode Waktu",
+     ylab = "Konsentrasi CO2",
+     col = "black")
+
+points(train.ts)
+```
+
+## Plot Data Testing
+
+```{r}
+# plot data testing
+plot(test.ts,
+     main = "Data Testing CO2 Mauna Loa",
+     xlab = "Periode Waktu",
+     ylab = "Konsentrasi CO2",
+     col = "black")
+
+points(test.ts)
+```
+
+---
+
+# 4. Single Moving Average (SMA)
+
+## 4.1 Pemulusan
+
+```{r}
+library(TTR)
+
+# Pemulusan dengan metode Single Moving Average
+# menggunakan m = 4
+data.sma <- SMA(train.ts, n = 4)
+
+# Melihat hasil pemulusan
+data.sma
+
+# Plot data aktual dan hasil pemulusan SMA
+plot(train.ts,
+     main = "Pemulusan Single Moving Average (SMA)",
+     xlab = "Tahun",
+     ylab = "Konsentrasi CO2")
+
+lines(data.sma, lwd = 2)
+```
+
+**Interpretasi:**  
+Berdasarkan hasil pemulusan SMA dengan $m=4$, diperoleh nilai pemulusan yang lebih halus dibandingkan data aktual. Pada tiga pengamatan awal terdapat nilai `NA` karena belum tersedia empat pengamatan untuk menghitung rata-rata. Hasil pemulusan mengikuti 
+pola umum data CO2, tetapi perubahan nilai menjadi lebih halus karena menggunakan rata-rata empat pengamatan.
+
+## 4.2 Peramalan
+
+```{r}
+# Membuat ramalan 1 periode ke depan
+data.ramal <- c(NA, data.sma)
+
+# Melihat hasil ramalan
+data.ramal
+
+# Membuat data gabungan aktual, pemulusan, dan ramalan
+data.gab <- cbind(
+  aktual = c(train.ts, test.ts),
+  pemulusan = c(data.sma, rep(NA, length(test.ts))),
+  ramalan = c(
+    data.ramal,
+    rep(data.ramal[length(data.ramal)], length(test.ts) - 1)
+  )
+)
+
+# Melihat hasil gabungan
+data.gab
+
+# Plot data aktual dan hasil ramalan
+plot(c(train.ts, test.ts),
+     main = "Peramalan dengan Single Moving Average (SMA)",
+     xlab = "Tahun",
+     ylab = "Konsentrasi CO2")
+
+lines(data.ramal, lwd = 2)
+```
+
+**Interpretasi:**  
+Berdasarkan hasil, nilai ramalan pada periode testing menjadi konstan sebesar sekitar 388,42. Hal ini terjadi karena metode SMA yang digunakan menghasilkan nilai pemulusan terakhir sebesar 388,4175, sehingga nilai tersebut digunakan sebagai ramalan untuk periode-periode testing.
+
+## 4.3 Akurasi Data Training
+
+```{r}
+# Menghitung error pada data training
+error_train.sma <- train.ts - data.ramal[1:length(train.ts)]
+
+# Menghitung akurasi data training
+SSE_train.sma <- sum(error_train.sma[5:length(train.ts)]^2)
+
+MSE_train.sma <- mean(error_train.sma[5:length(train.ts)]^2)
+
+MAPE_train.sma <- mean(
+  abs(
+    (error_train.sma[5:length(train.ts)] /
+       train.ts[5:length(train.ts)]) * 100
+  )
+)
+
+# Membuat tabel akurasi
+akurasi_train.sma <- matrix(
+  c(SSE_train.sma, MSE_train.sma, MAPE_train.sma)
+)
+
+row.names(akurasi_train.sma) <- c("SSE", "MSE", "MAPE")
+colnames(akurasi_train.sma) <- c("Akurasi m = 4")
+
+akurasi_train.sma
+```
+
+## 4.4 Akurasi Data Testing
+
+```{r}
+# Mengambil hasil ramalan untuk data testing
+ramalan_test.sma <- data.gab[
+  (length(train.ts) + 1):(length(train.ts) + length(test.ts)),
+  "ramalan"
+]
+
+# Menghitung error data testing
+error_test.sma <- test.ts - ramalan_test.sma
+
+# Menghitung akurasi data testing
+SSE_test.sma <- sum(error_test.sma^2)
+
+MSE_test.sma <- mean(error_test.sma^2)
+
+MAPE_test.sma <- mean(
+  abs(
+    (error_test.sma / test.ts) * 100
+  )
+)
+
+# Membuat tabel akurasi
+akurasi_test.sma <- matrix(
+  c(SSE_test.sma, MSE_test.sma, MAPE_test.sma)
+)
+
+row.names(akurasi_test.sma) <- c("SSE", "MSE", "MAPE")
+colnames(akurasi_test.sma) <- c("Akurasi m = 4")
+
+akurasi_test.sma
+```
+
+## 4.5 Ringkasan Akurasi SMA
+
+```{r}
+# Ringkasan akurasi SMA
+akurasi.sma <- data.frame(
+  Data = c("Training", "Testing"),
+  SSE = c(SSE_train.sma, SSE_test.sma),
+  MSE = c(MSE_train.sma, MSE_test.sma),
+  MAPE = c(MAPE_train.sma, MAPE_test.sma)
+)
+
+akurasi.sma
+```
+
+**Interpretasi:**  
+Berdasarkan ringkasan akurasi, nilai kesalahan pada data testing **lebih besar** dibandingkan data training. MAPE meningkat dari 0,629% pada data training menjadi 2,174% pada data testing. Meskipun demikian, nilai MAPE pada kedua data masih relatif kecil. 
+
+---
+
+# 5. Double Moving Average (DMA)
+
+## 5.1 Pemulusan
+
+```{r}
+# Pemulusan pertama
+data.sma <- SMA(train.ts, n = 4)
+
+# Pemulusan kedua / Double Moving Average
+data.dma <- SMA(data.sma, n = 4)
+
+# Menampilkan hasil
+data.dma
+```
+
+
+**Interpretasi:**
+Berdasarkan hasil pemulusan DMA dengan $m=4$, pemulusan dilakukan sebanyak dua kali sehingga menghasilkan data yang lebih halus. Pada beberapa pengamatan awal terdapat nilai `NA` karena belum tersedia data yang cukup untuk melakukan dua tahap pemulusan.
+
+```{r}
+# Menampilkan data aktual, SMA, dan DMA
+hasil.dma <- cbind(
+  Aktual = train.ts,
+  SMA = data.sma,
+  DMA = data.dma
+)
+
+hasil.dma
+```
+
+## 5.2 Peramalan
+
+```{r}
+# Orde moving average
+m <- 4
+
+# Mengambil nilai SMA dan DMA terakhir
+S1 <- as.numeric(tail(na.omit(data.sma), 1))
+S2 <- as.numeric(tail(na.omit(data.dma), 1))
+
+# Menghitung level
+a <- 2 * S1 - S2
+
+# Menghitung tren
+b <- (2 / (m - 1)) * (S1 - S2)
+
+# Menampilkan nilai level dan tren
+a
+b
+```
+
+**Interpretasi:**
+Berdasarkan hasil peramalan DMA, diperoleh nilai level sebesar 390,0319 dan tren sebesar 1,07625. Nilai ramalan meningkat dari 391,1081 pada periode pertama menjadi 497,6569 pada periode ke-100. Hal ini menunjukkan bahwa hasil peramalan mengikuti tren meningkat.
+
+```{r}
+# Jumlah periode testing
+n_test <- length(test.ts)
+
+# Peramalan untuk periode testing
+data.ramal.dma <- a + b * (1:n_test)
+
+# Menampilkan hasil peramalan
+data.ramal.dma
+```
+
+```{r}
+# Tabel data testing dan hasil ramalan DMA
+hasil.ramal.dma <- data.frame(
+  Aktual = as.numeric(test.ts),
+  Ramalan = as.numeric(data.ramal.dma)
+)
+
+hasil.ramal.dma
+```
+
+```{r}
+# Membuat vektor numerik untuk plot
+aktual.test <- as.numeric(test.ts)
+ramalan.test <- as.numeric(data.ramal.dma)
+
+# Plot data aktual testing
+plot(
+  test.ts,
+  type = "l",
+  main = "Peramalan DMA",
+  xlab = "Periode",
+  ylab = "CO2"
+)
+
+# Menambahkan hasil ramalan
+lines(
+  1:length(ramalan.test),
+  ramalan.test,
+  lty = 2
+)
+
+legend(
+  "topleft",
+  legend = c("Aktual", "Ramalan DMA"),
+  lty = c(1, 2)
+)
+```
+
+## 5.3 Akurasi Data Training
+
+```{r}
+# Mengubah SMA dan DMA menjadi numeric
+S1_all <- as.numeric(data.sma)
+S2_all <- as.numeric(data.dma)
+
+# Menghitung level dan tren
+a_all <- 2 * S1_all - S2_all
+b_all <- (2 / (m - 1)) * (S1_all - S2_all)
+
+# Membuat ramalan satu periode ke depan
+data.ramal.train.dma <- c(
+  NA,
+  a_all[-length(a_all)] + b_all[-length(b_all)]
+)
+
+# Menampilkan hasil
+data.ramal.train.dma
+```
+
+```{r}
+# Membuat data untuk perhitungan akurasi
+akurasi.train.dma <- data.frame(
+  Aktual = as.numeric(train.ts),
+  Ramalan = data.ramal.train.dma
+)
+
+# Menghapus baris yang memiliki NA
+akurasi.train.dma <- na.omit(akurasi.train.dma)
+
+# Melihat data
+head(akurasi.train.dma)
+```
+
+```{r}
+# Error
+error.train.dma <- 
+  akurasi.train.dma$Aktual - akurasi.train.dma$Ramalan
+
+# SSE
+SSE.train.dma <- sum(error.train.dma^2)
+
+# MSE
+MSE.train.dma <- mean(error.train.dma^2)
+
+# MAPE
+MAPE.train.dma <- mean(
+  abs(error.train.dma / akurasi.train.dma$Aktual)
+) * 100
+
+# Menampilkan hasil
+SSE.train.dma
+MSE.train.dma
+MAPE.train.dma
+```
+
+## 5.4 Akurasi Data Testing
+
+```{r}
+# Error testing
+error.test.dma <- 
+  as.numeric(test.ts) - data.ramal.dma
+
+# SSE
+SSE.test.dma <- sum(error.test.dma^2)
+
+# MSE
+MSE.test.dma <- mean(error.test.dma^2)
+
+# MAPE
+MAPE.test.dma <- mean(
+  abs(error.test.dma / as.numeric(test.ts))
+) * 100
+
+# Menampilkan hasil
+SSE.test.dma
+MSE.test.dma
+MAPE.test.dma
+```
+
+## 5.5 Ringkasan Akurasi DMA
+
+```{r}
+# Ringkasan akurasi DMA
+akurasi.dma <- data.frame(
+  Data = c("Training", "Testing"),
+  SSE = c(SSE.train.dma, SSE.test.dma),
+  MSE = c(MSE.train.dma, MSE.test.dma),
+  MAPE = c(MAPE.train.dma, MAPE.test.dma)
+)
+
+akurasi.dma
+```
+
+**Interpretasi:**
+Berdasarkan ringkasan akurasi DMA, nilai kesalahan pada data testing **lebih besar** dibandingkan data training. MAPE meningkat dari 0,608% pada data training menjadi 11,896% pada data testing. Hasil ini menunjukkan adanya peningkatan kesalahan ketika metode DMA digunakan untuk melakukan peramalan pada data testing.
+
+---
+
+# 6. Single Exponential Smoothing (SES)
+
+## 6.1 Menentukan Parameter
+
+```{r}
+# Parameter Single Exponential Smoothing
+library(forecast)
+
+model.ses <- ses(
+  train.ts,
+  h = length(test.ts)
+)
+
+model.ses
+```
+
+```{r}
+model.ses$model
+```
+
+## 6.2 Pemulusan
+
+```{r}
+# Hasil pemulusan SES
+data.ses <- fitted(model.ses)
+
+data.ses
+```
+
+```{r}
+plot(
+  train.ts,
+  type = "l",
+  main = "Pemulusan Single Exponential Smoothing",
+  xlab = "Periode",
+  ylab = "CO2"
+)
+
+lines(
+  data.ses,
+  lty = 2
+)
+
+legend(
+  "topleft",
+  legend = c("Aktual", "Pemulusan SES"),
+  lty = c(1, 2)
+)
+```
+
+**Interpretasi:**  
+Berdasarkan hasil pemulusan SES, nilai pemulusan mengikuti pola data aktual dengan lebih halus. Nilai pemulusan juga menunjukkan kecenderungan meningkat seiring waktu, mengikuti peningkatan konsentrasi CO2 pada data training.
+
+## 6.3 Peramalan
+
+```{r}
+# Hasil peramalan SES
+data.ramal.ses <- model.ses$mean
+
+data.ramal.ses
+```
+
+```{r}
+plot(
+  test.ts,
+  type = "l",
+  main = "Peramalan Single Exponential Smoothing",
+  xlab = "Periode",
+  ylab = "CO2"
+)
+
+lines(
+  data.ramal.ses,
+  lty = 2
+)
+
+legend(
+  "topleft",
+  legend = c("Aktual", "Ramalan SES"),
+  lty = c(1, 2)
+)
+```
+
+**Interpretasi:**  
+Berdasarkan hasil peramalan SES, diperoleh nilai ramalan sebesar 389,7599 untuk seluruh periode testing, yaitu Mei 2009 sampai Agustus 2017. Nilai ramalan yang konstan menunjukkan bahwa SES menggunakan nilai pemulusan terakhir sebagai ramalan untuk periode-periode berikutnya.
+
+## 6.4 Akurasi Data Training
+
+```{r}
+# Akurasi SES pada data training
+akurasi.train.ses <- data.frame(
+  Aktual = as.numeric(train.ts),
+  Ramalan = as.numeric(data.ses)
+)
+
+akurasi.train.ses <- na.omit(akurasi.train.ses)
+
+SSE.train.ses <- sum(
+  (akurasi.train.ses$Aktual - akurasi.train.ses$Ramalan)^2
+)
+
+MSE.train.ses <- mean(
+  (akurasi.train.ses$Aktual - akurasi.train.ses$Ramalan)^2
+)
+
+MAPE.train.ses <- mean(
+  abs(
+    (akurasi.train.ses$Aktual - akurasi.train.ses$Ramalan) /
+      akurasi.train.ses$Aktual
+  )
+) * 100
+
+SSE.train.ses
+MSE.train.ses
+MAPE.train.ses
+```
+
+## 6.5 Akurasi Data Testing
+
+```{r}
+# Akurasi SES pada data testing
+akurasi.test.ses <- data.frame(
+  Aktual = as.numeric(test.ts),
+  Ramalan = as.numeric(data.ramal.ses)
+)
+
+SSE.test.ses <- sum(
+  (akurasi.test.ses$Aktual - akurasi.test.ses$Ramalan)^2
+)
+
+MSE.test.ses <- mean(
+  (akurasi.test.ses$Aktual - akurasi.test.ses$Ramalan)^2
+)
+
+MAPE.test.ses <- mean(
+  abs(
+    (akurasi.test.ses$Aktual - akurasi.test.ses$Ramalan) /
+      akurasi.test.ses$Aktual
+  )
+) * 100
+
+SSE.test.ses
+MSE.test.ses
+MAPE.test.ses
+```
+
+```{r}
+akurasi.test.ses
+```
+
+```{r}
+plot(
+  test.ts,
+  type = "l",
+  main = "Perbandingan Aktual dan Ramalan SES",
+  xlab = "Periode",
+  ylab = "CO2"
+)
+
+lines(
+  data.ramal.ses,
+  lty = 2
+)
+
+legend(
+  "topleft",
+  legend = c("Aktual", "Ramalan SES"),
+  lty = c(1, 2)
+)
+```
+
+## 6.6 Ringkasan Akurasi SES
+
+```{r}
+# Ringkasan akurasi SES
+ringkasan.ses <- data.frame(
+  Data = c("Training", "Testing"),
+  SSE = c(
+    SSE.train.ses,
+    SSE.test.ses
+  ),
+  MSE = c(
+    MSE.train.ses,
+    MSE.test.ses
+  ),
+  MAPE = c(
+    MAPE.train.ses,
+    MAPE.test.ses
+  )
+)
+
+ringkasan.ses
+```
+
+**Interpretasi:**  
+Berdasarkan ringkasan akurasi SES, nilai kesalahan pada data testing **lebih besar** dibandingkan data training. MAPE meningkat dari 0,311% pada data training menjadi 1,912% pada data testing. Meskipun terjadi peningkatan kesalahan pada data testing, nilai MAPE masih relatif kecil.
